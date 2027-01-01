@@ -478,7 +478,11 @@ static void send_message(struct message *msg, const time_t *now)
 			msg->attempts, OCPP_DEFAULT_TX_RETRIES,
 			(unsigned long)(msg->expiry - *now));
 
-	if (ocpp_send(&msg->body) == 0) {
+	const int err = ocpp_send(&msg->body);
+
+	if (err == -ENODATA) {
+		OCPP_INFO("Nothing to send for %s", ocpp_stringify_type(h->type));
+	} else if (err == 0) {
 		if (h->role == OCPP_MSG_ROLE_CALL) {
 			put_msg_wait(msg);
 			return;
