@@ -351,6 +351,86 @@ TEST(Trace, CallErrorsUseTransactionBackoffOnly)
 		"15 drop 2 Authorize m2 61\n", trace.c_str());
 }
 
+TEST(Trace, UnansweredSendsDoNotCountAsErrors)
+{
+	const uint32_t attempts = 3;
+	const uint32_t interval = 3;
+	CHECK_EQUAL(0, ocpp_set_configuration("TransactionMessageAttempts",
+			&attempts, sizeof(attempts)));
+	CHECK_EQUAL(0, ocpp_set_configuration("TransactionMessageRetryInterval",
+			&interval, sizeof(interval)));
+
+	const ocpp_message_t types[] = { OCPP_MSG_START_TRANSACTION,
+		OCPP_MSG_STOP_TRANSACTION, OCPP_MSG_METER_VALUES };
+	for (size_t i = 0; i < sizeof(types) / sizeof(*types); i++) {
+		CHECK_EQUAL(0, ocpp_push_request(types[i], "a", 1, NULL));
+		send_failures = 5;
+		advance(now + 200);
+		LONGS_EQUAL(0, send_failures);
+
+		char id[8];
+		snprintf(id, sizeof(id), "m%u", next_id);
+		for (uint32_t n = 1; n < attempts; n++) {
+			trace.clear();
+			receive(now + 1, OCPP_MSG_ROLE_CALLERROR, types[i], id);
+			CHECK_TRUE(trace.find(" drop ") == std::string::npos);
+
+			/* waits for the interval times the number of errors */
+			trace.clear();
+			advance(now + (time_t)(interval * n) - 1);
+			CHECK_TRUE(trace.find(" send ") == std::string::npos);
+			advance(now + 1);
+			CHECK_TRUE(trace.find(" send ") != std::string::npos);
+		}
+		receive(now + 1, OCPP_MSG_ROLE_CALLERROR, types[i], id);
+		CHECK_TRUE(trace.find(" drop ") != std::string::npos);
+	}
+}
+
+TEST(Trace, ErrorsAreCountedPerMessage)
+{
+	const uint32_t attempts = 2;
+	const uint32_t interval = 3;
+	CHECK_EQUAL(0, ocpp_set_configuration("TransactionMessageAttempts",
+			&attempts, sizeof(attempts)));
+	CHECK_EQUAL(0, ocpp_set_configuration("TransactionMessageRetryInterval",
+			&interval, sizeof(interval)));
+	CHECK_EQUAL(0, ocpp_push_request(OCPP_MSG_START_TRANSACTION, "a", 1, NULL));
+	CHECK_EQUAL(0, ocpp_push_request(OCPP_MSG_STOP_TRANSACTION, "b", 1, NULL));
+	receive(2, OCPP_MSG_ROLE_CALLERROR, OCPP_MSG_START_TRANSACTION, "m1", "e", 1);
+	receive(6, OCPP_MSG_ROLE_CALLRESULT, OCPP_MSG_START_TRANSACTION, "m1");
+	CHECK_TRUE(trace.find("6 drop 2 StartTransaction") != std::string::npos);
+
+	/* the error of the previous message is not inherited */
+	trace.clear();
+	receive(8, OCPP_MSG_ROLE_CALLERROR, OCPP_MSG_STOP_TRANSACTION, "m2", "e", 1);
+	CHECK_TRUE(trace.find(" drop ") == std::string::npos);
+	receive(12, OCPP_MSG_ROLE_CALLERROR, OCPP_MSG_STOP_TRANSACTION, "m2", "e", 1);
+	CHECK_TRUE(trace.find("12 drop 2 StopTransaction") != std::string::npos);
+}
+
+TEST(Trace, LongRetryIntervalDoesNotWrapAround)
+{
+	const uint32_t attempts = 5;
+	const uint32_t interval = 0x7fffffff;
+	CHECK_EQUAL(0, ocpp_set_configuration("TransactionMessageAttempts",
+			&attempts, sizeof(attempts)));
+	CHECK_EQUAL(0, ocpp_set_configuration("TransactionMessageRetryInterval",
+			&interval, sizeof(interval)));
+	CHECK_EQUAL(0, ocpp_push_request(OCPP_MSG_STOP_TRANSACTION, "a", 1, NULL));
+	for (time_t n = 1; n <= 3; n++) {
+		receive(now + 1, OCPP_MSG_ROLE_CALLERROR,
+				OCPP_MSG_STOP_TRANSACTION, "m1", "e", 1);
+		trace.clear();
+		now += (time_t)interval * n - 2;
+		ocpp_step();
+		CHECK_TRUE(trace.find(" send ") == std::string::npos);
+		now += 2;
+		ocpp_step();
+		CHECK_TRUE(trace.find(" send ") != std::string::npos);
+	}
+}
+
 TEST(Trace, FailedSendsNeverDropBootAndTransactionMessages)
 {
 	const ocpp_message_t types[] = { OCPP_MSG_BOOTNOTIFICATION,
