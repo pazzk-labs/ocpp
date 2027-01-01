@@ -11,6 +11,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include <errno.h>
+#include <stdatomic.h>
 #include <time.h>
 #include <stdlib.h>
 
@@ -77,6 +78,10 @@ static struct {
 
 	bool boot_accepted;
 } m;
+
+/* Atomic rather than under the lock so that it can be read anywhere, also in
+ * ocpp_send(), which is called with the lock held. */
+static atomic_int registration; /* ocpp_registration_t */
 
 static void add_last_to_list(struct message *msg, struct list *head)
 {
@@ -608,10 +613,23 @@ static bool process_central_response_error(const struct ocpp_message *r,
 	return true;
 }
 
+static ocpp_registration_t get_registration(ocpp_boot_status_t status)
+{
+	switch (status) {
+	case OCPP_BOOT_STATUS_PENDING:
+		return OCPP_REGISTRATION_PENDING;
+	case OCPP_BOOT_STATUS_REJECTED:
+		return OCPP_REGISTRATION_REJECTED;
+	case OCPP_BOOT_STATUS_ACCEPTED:
+		return OCPP_REGISTRATION_ACCEPTED;
+	default:
+		return OCPP_REGISTRATION_UNKNOWN;
+	}
+}
+
 static bool process_central_response_result(const struct ocpp_message *r,
 		struct message *req, const time_t *now)
 {
-	(void)req;
 	(void)now;
 	const struct ocpp_backend_message_header *h = &r->data.header;
 
@@ -622,6 +640,11 @@ static bool process_central_response_result(const struct ocpp_message *r,
 
 		if (p && p->status == OCPP_BOOT_STATUS_ACCEPTED) {
 			set_boot_accepted(true);
+		}
+
+		if (req->body.data.header.type == OCPP_MSG_BOOTNOTIFICATION &&
+				p && r->data.payload_size >= sizeof(*p)) {
+			atomic_store(&registration, get_registration(p->status));
 		}
 	}
 
@@ -745,6 +768,11 @@ on_backend_foreach(const struct ocpp_backend_message *msg, void *ctx)
 {
 	struct backend_foreach_ctx *p = (struct backend_foreach_ctx *)ctx;
 	return p->user_cb((const struct ocpp_message *)msg, p->user_ctx);
+}
+
+ocpp_registration_t ocpp_get_registration(void)
+{
+	return (ocpp_registration_t)atomic_load(&registration);
 }
 
 ocpp_message_t ocpp_get_type_from_idstr(const char *idstr)
@@ -1083,6 +1111,7 @@ int ocpp_init(struct ocpp_backend *backend,
 	update_last_rx_timestamp(&now);
 
 	ocpp_reset_configuration();
+	atomic_store(&registration, OCPP_REGISTRATION_UNKNOWN);
 
 	return 0;
 }

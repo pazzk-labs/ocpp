@@ -75,6 +75,8 @@ void ocpp_generate_message_id(void *buf, size_t size)
 	snprintf(static_cast<char *>(buf), size, "m%u", ++next_id);
 }
 
+static ocpp_registration_t registration_when_sending;
+
 int ocpp_send(const struct ocpp_message *msg)
 {
 	if (send_failures) {
@@ -83,6 +85,7 @@ int ocpp_send(const struct ocpp_message *msg)
 		return -EIO;
 	}
 	record("send", msg);
+	registration_when_sending = ocpp_get_registration();
 	return 0;
 }
 
@@ -99,16 +102,22 @@ int ocpp_recv(struct ocpp_message *msg)
 	return incoming.result;
 }
 
-int ocpp_lock(void) { return 0; }
-int ocpp_unlock(void) { return 0; }
+/* The lock is not recursive in real ports. */
+static bool locked;
+int ocpp_lock(void) { CHECK_FALSE(locked); locked = true; return 0; }
+int ocpp_unlock(void) { CHECK_TRUE(locked); locked = false; return 0; }
 int ocpp_configuration_lock(void) { return 0; }
 int ocpp_configuration_unlock(void) { return 0; }
 
-static void on_event(ocpp_event_t event, const struct ocpp_message *msg, void *)
+static void on_event(ocpp_event_t event, const struct ocpp_message *msg, void *ctx)
 {
 	if (event == OCPP_EVENT_MESSAGE_FREE) {
 		record("free", msg);
 		return;
+	}
+
+	if (ctx) {
+		*static_cast<ocpp_registration_t *>(ctx) = ocpp_get_registration();
 	}
 
 	char label[32];
@@ -430,4 +439,34 @@ TEST(Trace, EarlierQueueWithDeferredAndFrontRequests)
 		"18 free 2 StatusNotification m2 6669666f\n"
 		"18 drop 2 StatusNotification m2 6669666f\n";
 	STRCMP_EQUAL(expected.c_str(), trace.c_str());
+}
+
+TEST(Trace, RegistrationTracksMatchingBootResults)
+{
+	ocpp_registration_t observed = OCPP_REGISTRATION_UNKNOWN;
+	CHECK_EQUAL(0, ocpp_init(backend, on_event, &observed));
+	LONGS_EQUAL(OCPP_REGISTRATION_UNKNOWN, ocpp_get_registration());
+
+	CHECK_EQUAL(0, ocpp_push_request_front(OCPP_MSG_BOOTNOTIFICATION, NULL, 0, NULL));
+	boot_answer(2, "m1", OCPP_BOOT_STATUS_PENDING);
+	LONGS_EQUAL(OCPP_REGISTRATION_PENDING, observed);
+
+	boot_answer(3, "m1", OCPP_BOOT_STATUS_ACCEPTED);
+	LONGS_EQUAL(OCPP_REGISTRATION_PENDING, observed);
+
+	CHECK_EQUAL(0, ocpp_push_request_front(OCPP_MSG_BOOTNOTIFICATION, NULL, 0, NULL));
+	receive(5, OCPP_MSG_ROLE_CALLERROR, OCPP_MSG_BOOTNOTIFICATION, "m2");
+	LONGS_EQUAL(OCPP_REGISTRATION_PENDING, observed);
+
+	CHECK_EQUAL(0, ocpp_push_request_front(OCPP_MSG_BOOTNOTIFICATION, NULL, 0, NULL));
+	boot_answer(7, "m3", OCPP_BOOT_STATUS_ACCEPTED);
+	LONGS_EQUAL(OCPP_REGISTRATION_ACCEPTED, observed);
+
+	CHECK_EQUAL(0, ocpp_push_request_front(OCPP_MSG_BOOTNOTIFICATION, NULL, 0, NULL));
+	boot_answer(9, "m4", OCPP_BOOT_STATUS_REJECTED);
+	LONGS_EQUAL(OCPP_REGISTRATION_REJECTED, observed);
+	LONGS_EQUAL(OCPP_REGISTRATION_REJECTED, ocpp_get_registration());
+
+	CHECK_EQUAL(0, ocpp_init(backend, on_event, NULL));
+	LONGS_EQUAL(OCPP_REGISTRATION_UNKNOWN, ocpp_get_registration());
 }

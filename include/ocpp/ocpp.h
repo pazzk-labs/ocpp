@@ -45,6 +45,13 @@ enum ocpp_event {
 };
 typedef int ocpp_event_t;
 
+typedef enum ocpp_registration {
+	OCPP_REGISTRATION_UNKNOWN,
+	OCPP_REGISTRATION_PENDING,
+	OCPP_REGISTRATION_REJECTED,
+	OCPP_REGISTRATION_ACCEPTED,
+} ocpp_registration_t;
+
 struct ocpp_message;
 
 typedef void (*ocpp_event_callback_t)(ocpp_event_t event_type,
@@ -91,6 +98,14 @@ void ocpp_deinit(void);
  * @return 0 on success, or a negative error code on failure.
  */
 int ocpp_step(void);
+
+/**
+ * @brief Returns the status of the latest matching BootNotification result.
+ * The state starts at UNKNOWN on init and is updated before the event callback.
+ * Unknown status values map to UNKNOWN. Missing results and CALLERRORs
+ * leave the state unchanged. This status is independent of Heartbeat gating.
+ */
+ocpp_registration_t ocpp_get_registration(void);
 
 /**
  * @brief Pushes a new OCPP request message.
