@@ -5,3 +5,15 @@
 4. Then, `ocpp_init()`.
 
 See [the examples](examples) for more details.
+
+## Registration
+
+`ocpp_get_registration()` tells what the last BootNotification answer said. The
+library does not hold back any message because of it.
+
+## Messages of an earlier run
+
+A backend may keep messages over a reboot, but the `ctx` stored with them then
+points to nowhere. Push them with `ocpp_push_request_tagged()` and find the
+context by `ocpp_get_message_tag()`. The tag is one byte, 0 in messages stored
+without one.

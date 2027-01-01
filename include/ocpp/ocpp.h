@@ -45,6 +45,13 @@ enum ocpp_event {
 };
 typedef int ocpp_event_t;
 
+typedef enum ocpp_registration {
+	OCPP_REGISTRATION_UNKNOWN,
+	OCPP_REGISTRATION_PENDING,
+	OCPP_REGISTRATION_REJECTED,
+	OCPP_REGISTRATION_ACCEPTED,
+} ocpp_registration_t;
+
 struct ocpp_message;
 
 typedef void (*ocpp_event_callback_t)(ocpp_event_t event_type,
@@ -93,6 +100,14 @@ void ocpp_deinit(void);
 int ocpp_step(void);
 
 /**
+ * @brief Returns the status of the latest matching BootNotification result.
+ * The state starts at UNKNOWN on init and is updated before the event callback.
+ * Unknown status values map to UNKNOWN. Missing results and CALLERRORs
+ * leave the state unchanged. This status is independent of Heartbeat gating.
+ */
+ocpp_registration_t ocpp_get_registration(void);
+
+/**
  * @brief Pushes a new OCPP request message.
  *
  * This function pushes a new OCPP request message of the specified type with
@@ -110,6 +125,25 @@ int ocpp_step(void);
  */
 int ocpp_push_request(ocpp_message_t type,
 		const void *data, size_t datasize, void *ctx);
+
+/**
+ * @brief Pushes a new OCPP request message with a tag that outlives a reboot.
+ *
+ * It is ocpp_push_request() except that the backend stores the tag with the
+ * message. `ctx` is stored as it is, so in a message of an earlier run it
+ * points to nowhere. Use the tag, a connector ID for example, to find the
+ * context again.
+ *
+ * @param[in] type The type of the OCPP message.
+ * @param[in] data Pointer to the data to be included in the message.
+ * @param[in] datasize Size of the data in bytes.
+ * @param[in] ctx User-defined context to be associated with the message.
+ * @param[in] tag Any value. 0 is the same as no tag.
+ *
+ * @return Returns 0 if the request was successfully pushed, non-zero otherwise.
+ */
+int ocpp_push_request_tagged(ocpp_message_t type,
+		const void *data, size_t datasize, void *ctx, uint8_t tag);
 
 /**
  * @brief Pushes an OCPP request message for immediate processing.
@@ -300,6 +334,8 @@ ocpp_message_role_t ocpp_get_message_role(const struct ocpp_message *msg);
 const char *ocpp_get_message_id(const struct ocpp_message *msg);
 size_t ocpp_get_message_payload_size(const struct ocpp_message *msg);
 void *ocpp_get_message_user_ctx(const struct ocpp_message *msg);
+/** @return The tag of the message, or 0 if it has none. */
+uint8_t ocpp_get_message_tag(const struct ocpp_message *msg);
 
 #if defined(__cplusplus)
 }
