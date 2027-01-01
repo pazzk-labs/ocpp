@@ -9,6 +9,7 @@
 #include "ocpp/strconv.h"
 
 #include <stdbool.h>
+#include <inttypes.h>
 #include <string.h>
 #include <errno.h>
 #include <stdatomic.h>
@@ -50,6 +51,8 @@ struct ocpp_message {
 struct message {
 	struct list link;
 	uint32_t attempts; /**< The number of message sending attempts. */
+	uint32_t errors; /**< The number of CALLERRORs received. Unlike
+			attempts, not counted while there is no answer. */
 	time_t expiry;
 	bool stored; /**< Whether the message is stored in backend. */
 	struct ocpp_message body; /* must be last */
@@ -445,7 +448,8 @@ static time_t get_next_period(const struct message *msg, const time_t *now)
 	if (is_transaction_related(msg)) {
 		ocpp_get_configuration("TransactionMessageRetryInterval",
 				&interval, sizeof(interval), 0);
-		interval = interval * msg->attempts;
+		return (time_t)((uint64_t)*now +
+				(uint64_t)interval * msg->errors);
 	} else if (msg->body.data.header.type == OCPP_MSG_BOOTNOTIFICATION ||
 			msg->body.data.header.type == OCPP_MSG_HEARTBEAT) {
 		ocpp_get_configuration("HeartbeatInterval",
@@ -600,16 +604,24 @@ static bool process_central_response_error(const struct ocpp_message *r,
 	ocpp_get_configuration("TransactionMessageAttempts",
 			&max_attempts, sizeof(max_attempts), NULL);
 
-	if (req->attempts < max_attempts) {
+	/* Only what the server reported as a failure counts. No answer or no
+	 * connection is no reason to give up a transaction-related message. */
+	req->errors++;
+
+	if (req->errors < max_attempts) {
 		update_message_expiry(req, now);
 		put_msg_wait(req);
 
-		OCPP_INFO("%s will be sent again at %lu (%d/%d)",
+		OCPP_INFO("%s will be sent again at %lu (%" PRIu32 "/%" PRIu32 ")",
 				ocpp_stringify_type(req->body.data.header.type),
 				(unsigned long)req->expiry,
-				req->attempts, max_attempts);
+				req->errors, max_attempts);
 		return false;
 	}
+
+	OCPP_ERROR("%s discarded after %" PRIu32 " errors",
+			ocpp_stringify_type(req->body.data.header.type),
+			req->errors);
 
 	return true;
 }
