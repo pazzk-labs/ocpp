@@ -946,6 +946,43 @@ TEST(Core, ShouldNotLoadNewMessage_WhileWaitingForResponse) {
 	LONGS_EQUAL(2, ocpp_count_stored_requests());
 }
 
+TEST(Core, ShouldDiscardAndGoOn_WhenThereIsNothingToSend) {
+	go_boot_accepted(1);
+	mock().expectNCalls(2, "time").andReturnValue(2);
+	ocpp_push_request(OCPP_MSG_DATA_TRANSFER, NULL, 0, NULL);
+	ocpp_push_request(OCPP_MSG_STOP_TRANSACTION, NULL, 0, NULL);
+
+	mock().expectOneCall("ocpp_send")
+		.withParameter("type", OCPP_MSG_DATA_TRANSFER)
+		.ignoreOtherParameters().andReturnValue(-ENODATA);
+	mock().expectOneCall("on_ocpp_event")
+		.withParameter("event_type", OCPP_EVENT_MESSAGE_FREE)
+		.ignoreOtherParameters();
+	mock().expectOneCall("ocpp_recv").andReturnValue(-ENOMSG);
+	step(10);
+	mock().checkExpectations();
+
+	mock().expectOneCall("ocpp_send")
+		.withParameter("type", OCPP_MSG_STOP_TRANSACTION)
+		.ignoreOtherParameters().andReturnValue(0);
+	mock().expectOneCall("ocpp_recv").andReturnValue(-ENOMSG);
+	step(11);
+	LONGS_EQUAL(1, ocpp_count_pending_requests());
+}
+
+TEST(Core, ShouldKeepTheMessage_WhenSendingFailsForAnotherReason) {
+	go_boot_accepted(1);
+	mock().expectOneCall("time").andReturnValue(2);
+	ocpp_push_request(OCPP_MSG_STOP_TRANSACTION, NULL, 0, NULL);
+
+	mock().expectOneCall("ocpp_send")
+		.withParameter("type", OCPP_MSG_STOP_TRANSACTION)
+		.ignoreOtherParameters().andReturnValue(-ENOMEM);
+	mock().expectOneCall("ocpp_recv").andReturnValue(-ENOMSG);
+	step(10);
+	LONGS_EQUAL(1, ocpp_count_pending_requests());
+}
+
 TEST(Core, ShouldReturnNULL_WhenGettingMessageWithNullId) {
 	go_boot_accepted(1);
 

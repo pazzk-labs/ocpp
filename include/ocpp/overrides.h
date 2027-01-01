@@ -22,6 +22,10 @@ struct ocpp_message;
  * @param[in] msg A pointer to the OCPP message to be sent.
  * @return An integer indicating the status of the operation. A return value
  *         of 0 indicates success, while any other value indicates an error.
+ *
+ * @note On an error the message is sent again later. Return -ENODATA if there
+ *       is nothing to send for it any more. The message is then discarded, and
+ *       the next one goes on. OCPP_EVENT_MESSAGE_FREE is dispatched as usual.
  */
 int ocpp_send(const struct ocpp_message *msg);
 
