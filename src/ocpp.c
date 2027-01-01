@@ -351,7 +351,7 @@ static int push_message(const char *id, ocpp_message_t type,
 
 static int push_message_backend(const char *id, ocpp_message_t type,
 		const void *data, size_t datasize,
-		bool callerr, bool preemptive, void *ctx)
+		bool callerr, bool preemptive, void *ctx, uint8_t tag)
 {
 	struct ocpp_backend_message *msg = (struct ocpp_backend_message *)
 		calloc(1, sizeof(struct ocpp_backend_message) + datasize);
@@ -361,6 +361,7 @@ static int push_message_backend(const char *id, ocpp_message_t type,
 	}
 
 	set_header(&msg->header, type, id, time(NULL), callerr, ctx);
+	msg->header.tag = tag;
 	msg->payload_size = (uint32_t)datasize;
 
 	if (data && datasize > 0) {
@@ -976,6 +977,11 @@ void *ocpp_get_message_user_ctx(const struct ocpp_message *msg)
 	return NULL;
 }
 
+uint8_t ocpp_get_message_tag(const struct ocpp_message *msg)
+{
+	return msg? msg->data.header.tag : 0;
+}
+
 struct ocpp_message *
 ocpp_get_message_by_id(const char id[OCPP_MESSAGE_ID_MAXLEN])
 {
@@ -1000,8 +1006,14 @@ ocpp_get_message_by_id(const char id[OCPP_MESSAGE_ID_MAXLEN])
 int ocpp_push_request(ocpp_message_t type,
 		const void *data, size_t datasize, void *ctx)
 {
+	return ocpp_push_request_tagged(type, data, datasize, ctx, 0);
+}
+
+int ocpp_push_request_tagged(ocpp_message_t type,
+		const void *data, size_t datasize, void *ctx, uint8_t tag)
+{
 	return push_message_backend(NULL, type, data, datasize,
-			false, false, ctx);
+			false, false, ctx, tag);
 }
 
 int ocpp_push_request_front(ocpp_message_t type,

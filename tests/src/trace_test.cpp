@@ -470,3 +470,72 @@ TEST(Trace, RegistrationTracksMatchingBootResults)
 	CHECK_EQUAL(0, ocpp_init(backend, on_event, NULL));
 	LONGS_EQUAL(OCPP_REGISTRATION_UNKNOWN, ocpp_get_registration());
 }
+
+static_assert(offsetof(struct ocpp_backend_message_header, tag) == 39,
+		"the tag takes the padding byte of older records");
+static_assert(offsetof(struct ocpp_backend_message_header, timestamp) == 40,
+		"legacy timestamp offset");
+static_assert(offsetof(struct ocpp_backend_message_header, custom) == 48,
+		"legacy context offset");
+static_assert(offsetof(struct ocpp_backend_message, payload) == 52 + sizeof(void *),
+		"legacy payload offset");
+
+static void check_identity(const struct ocpp_message *msg,
+		uint8_t tag, const void *ctx)
+{
+	CHECK_TRUE(msg);
+	LONGS_EQUAL(tag, ocpp_get_message_tag(msg));
+	POINTERS_EQUAL(ctx, ocpp_get_message_user_ctx(msg));
+}
+
+TEST(Trace, TaggedIdentitySurvivesReinitAndRetry)
+{
+	int old_ctx;
+	int fresh_ctx;
+	CHECK_EQUAL(0, ocpp_push_request(OCPP_MSG_AUTHORIZE, "old", 3, &old_ctx));
+	CHECK_EQUAL(0, ocpp_push_request_tagged(OCPP_MSG_METER_VALUES,
+			"tagged", 6, &old_ctx, 255));
+
+	CHECK_EQUAL(0, ocpp_init(backend, on_event, NULL));
+	CHECK_EQUAL(0, ocpp_push_request_tagged(OCPP_MSG_STATUS_NOTIFICATION,
+			"fresh", 5, &fresh_ctx, 42));
+	CHECK_EQUAL(0, ocpp_push_request_front(OCPP_MSG_HEARTBEAT, NULL, 0, NULL));
+
+	advance(1);
+	check_identity(ocpp_get_message_by_id("m4"), 0, NULL);
+	receive(2, OCPP_MSG_ROLE_CALLRESULT, OCPP_MSG_HEARTBEAT, "m4");
+	advance(3);
+	check_identity(ocpp_get_message_by_id("m1"), 0, &old_ctx);
+	receive(4, OCPP_MSG_ROLE_CALLRESULT, OCPP_MSG_AUTHORIZE, "m1");
+	advance(5);
+	check_identity(ocpp_get_message_by_id("m2"), 255, &old_ctx);
+	advance(10);
+	check_identity(ocpp_get_message_by_id("m2"), 255, &old_ctx);
+	receive(11, OCPP_MSG_ROLE_CALLRESULT, OCPP_MSG_METER_VALUES, "m2");
+	advance(12);
+	check_identity(ocpp_get_message_by_id("m3"), 42, &fresh_ctx);
+	receive(13, OCPP_MSG_ROLE_CALLRESULT, OCPP_MSG_STATUS_NOTIFICATION, "m3");
+}
+
+static bool check_stored_tag(const struct ocpp_message *msg, void *ctx)
+{
+	check_identity(msg, 200, ctx);
+	STRCMP_EQUAL("m1", ocpp_get_message_id(msg));
+	LONGS_EQUAL(3, ocpp_get_message_payload_size(msg));
+	return true;
+}
+
+TEST(Trace, TaggedRecordWithNoBackendCountRemainsStored)
+{
+	struct ocpp_backend_api *api =
+		reinterpret_cast<struct ocpp_backend_api *>(backend);
+	api->count = NULL;
+	int ctx;
+	CHECK_EQUAL(0, ocpp_push_request_tagged(OCPP_MSG_AUTHORIZE,
+			"tag", 3, &ctx, 200));
+	CHECK_EQUAL(0, ocpp_init(backend, on_event, NULL));
+	advance(10);
+	STRCMP_EQUAL("", trace.c_str());
+	ocpp_iterate_stored_requests(check_stored_tag, &ctx);
+	LONGS_EQUAL(0, ocpp_get_message_tag(NULL));
+}
