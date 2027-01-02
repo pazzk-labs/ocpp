@@ -12,6 +12,7 @@
 #include <string>
 
 static time_t now;
+static time_t clock_offset; /* how far the wall clock is set off */
 static unsigned next_id;
 static unsigned send_failures;
 static std::string trace;
@@ -65,8 +66,13 @@ static void record(const char *event, const struct ocpp_message *msg)
 time_t time(time_t *out)
 {
 	if (out) {
-		*out = now;
+		*out = now + clock_offset;
 	}
+	return now + clock_offset;
+}
+
+time_t ocpp_get_interval_time(void)
+{
 	return now;
 }
 
@@ -76,6 +82,7 @@ void ocpp_generate_message_id(void *buf, size_t size)
 }
 
 static ocpp_registration_t registration_when_sending;
+static int reason_when_sending;
 
 int ocpp_send(const struct ocpp_message *msg)
 {
@@ -85,6 +92,7 @@ int ocpp_send(const struct ocpp_message *msg)
 		return -EIO;
 	}
 	record("send", msg);
+	reason_when_sending = ocpp_get_callerror_reason(msg);
 	registration_when_sending = ocpp_get_registration();
 	return 0;
 }
@@ -154,6 +162,8 @@ TEST_GROUP(Trace) {
 	void setup()
 	{
 		now = 0;
+		clock_offset = 0;
+		reason_when_sending = 0;
 		next_id = 0;
 		send_failures = 0;
 		incoming.id = NULL;
@@ -484,6 +494,97 @@ TEST(Trace, StoredRecordKeepsTimeOfPush)
 	struct ocpp_backend_message msg;
 	CHECK_EQUAL(0, api->peek(backend, &msg, sizeof(msg)));
 	LONGS_EQUAL(7, msg.header.timestamp);
+}
+
+TEST(Trace, RetryIsNotDelayed_WhenClockIsSetBack)
+{
+	clock_offset = 1000000;
+	CHECK_EQUAL(0, ocpp_push_request(OCPP_MSG_START_TRANSACTION, "a", 1, NULL));
+	advance(1);
+	clock_offset = 0;
+	advance(5);
+	STRCMP_EQUAL("1 send 2 StartTransaction m1 61\n", trace.c_str());
+	trace.clear();
+	advance(6); /* OCPP_DEFAULT_TX_TIMEOUT_SEC */
+	advance(7);
+	STRCMP_EQUAL("6 send 2 StartTransaction m1 61\n", trace.c_str());
+}
+
+TEST(Trace, RetryIsNotHurried_WhenClockIsSetForward)
+{
+	CHECK_EQUAL(0, ocpp_push_request(OCPP_MSG_START_TRANSACTION, "a", 1, NULL));
+	advance(1);
+	clock_offset = 1000000;
+	trace.clear();
+	advance(5);
+	STRCMP_EQUAL("", trace.c_str());
+}
+
+TEST(Trace, DeferredRequestAndHeartbeatKeepTheirIntervals_WhenClockIsSet)
+{
+	const uint32_t interval = 20;
+	CHECK_EQUAL(0, ocpp_set_configuration("HeartbeatInterval",
+			&interval, sizeof(interval)));
+	clock_offset = 1000000;
+	CHECK_EQUAL(0, ocpp_push_request_defer(OCPP_MSG_BOOTNOTIFICATION,
+			"b", 1, 10, NULL));
+	clock_offset = 0;
+	advance(10);
+	STRCMP_EQUAL("", trace.c_str());
+	boot_answer(12, "m1", OCPP_BOOT_STATUS_ACCEPTED);
+	CHECK_TRUE(trace.find("11 send 2 BootNotification m1") != std::string::npos);
+
+	trace.clear();
+	clock_offset = 1000000;
+	advance(31);
+	STRCMP_EQUAL("", trace.c_str());
+	advance(32);
+	STRCMP_EQUAL("32 send 2 Heartbeat m2\n", trace.c_str());
+}
+
+TEST(Trace, TimestampsAreOfTheWallClock)
+{
+	now = 7;
+	clock_offset = 1000;
+	CHECK_EQUAL(0, ocpp_push_request(OCPP_MSG_AUTHORIZE, "a", 1, NULL));
+	const struct ocpp_backend_api *api =
+		reinterpret_cast<const struct ocpp_backend_api *>(backend);
+	struct ocpp_backend_message msg;
+	CHECK_EQUAL(0, api->peek(backend, &msg, sizeof(msg)));
+	LONGS_EQUAL(1007, msg.header.timestamp);
+}
+
+TEST(Trace, CallerrorTellsWhyItIsSent)
+{
+	receive(1, OCPP_MSG_ROLE_CALL, OCPP_MSG_RESET, "srv1", NULL, 0, -EBADMSG);
+	advance(2);
+	CHECK_TRUE(trace.find("2 send 4 Reset srv1") != std::string::npos);
+	LONGS_EQUAL(-EBADMSG, reason_when_sending);
+
+	receive(3, OCPP_MSG_ROLE_CALL, OCPP_MSG_RESET, "srv2", NULL, 0, -ENOTSUP);
+	advance(4);
+	CHECK_TRUE(trace.find("send 4 Reset srv2") != std::string::npos);
+	LONGS_EQUAL(-ENOTSUP, reason_when_sending);
+
+	/* not of the one before */
+	receive(5, OCPP_MSG_ROLE_CALL, OCPP_MSG_RESET, "srv3");
+	advance(6);
+	CHECK_TRUE(trace.find("send 3 Reset srv3") != std::string::npos);
+	LONGS_EQUAL(0, reason_when_sending);
+	LONGS_EQUAL(0, ocpp_get_callerror_reason(NULL));
+}
+
+TEST(Trace, CallerrorOfTheApplicationHasNoReason)
+{
+	uint8_t buf[sizeof(struct ocpp_backend_message) + sizeof(void *)] = { 0, };
+	struct ocpp_message *req = reinterpret_cast<struct ocpp_message *>(buf);
+	CHECK_EQUAL(0, ocpp_set_message_header(req, OCPP_MSG_ROLE_CALL,
+			OCPP_MSG_RESET, reinterpret_cast<const uint8_t *>("srv1"), 4));
+	CHECK_EQUAL(0, ocpp_push_response(req, NULL, 0, true, NULL));
+	reason_when_sending = 1;
+	advance(1);
+	CHECK_TRUE(trace.find("send 4 Reset srv1") != std::string::npos);
+	LONGS_EQUAL(0, reason_when_sending);
 }
 
 TEST(Trace, EarlierQueueWithDeferredAndFrontRequests)

@@ -4,6 +4,7 @@ COMPONENT_NAME = Trace
 
 SRC_FILES = \
 	../src/ocpp.c \
+	../src/overrides.c \
 	../src/memory_backend.c \
 	../src/strconv.c \
 	../src/core/configuration.c

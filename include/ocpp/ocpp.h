@@ -349,6 +349,21 @@ void *ocpp_get_message_user_ctx(const struct ocpp_message *msg);
 /** @return The tag of the message, or 0 if it has none. */
 uint8_t ocpp_get_message_tag(const struct ocpp_message *msg);
 
+/**
+ * @brief Tells why a CALLERROR is being sent.
+ *
+ * It is for choosing the error code of the message in ocpp_send().
+ *
+ * @note Only for a message given to ocpp_send() or with
+ *       OCPP_EVENT_MESSAGE_FREE.
+ *
+ * @param[in] msg The message to be sent.
+ *
+ * @return The error ocpp_recv() returned for the request, or 0 if it is not a
+ *         CALLERROR or is one from ocpp_push_response().
+ */
+int ocpp_get_callerror_reason(const struct ocpp_message *msg);
+
 #if defined(__cplusplus)
 }
 #endif

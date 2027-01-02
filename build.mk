@@ -6,6 +6,7 @@ endif
 
 OCPP_SRCS := \
 	$(ocpp-basedir)src/ocpp.c \
+	$(ocpp-basedir)src/overrides.c \
 	$(ocpp-basedir)src/core/configuration.c \
 	$(ocpp-basedir)src/strconv.c \
 
