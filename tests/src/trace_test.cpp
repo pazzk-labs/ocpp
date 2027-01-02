@@ -623,8 +623,9 @@ TEST(Trace, TaggedRecordWithNoBackendCountRemainsStored)
 static bool count_stored(const struct ocpp_message *msg, void *ctx)
 {
 	(void)msg;
-	int *left = (int *)ctx;
-	return --*left > 0;
+	unsigned *left = (unsigned *)ctx;
+	*left -= 1;
+	return *left != 0;
 }
 
 static int fail_foreach(struct ocpp_backend *self,
@@ -645,17 +646,17 @@ TEST(Trace, ShouldTellWhetherAllStoredRequestsWereGiven)
 	CHECK_EQUAL(0, ocpp_push_request(OCPP_MSG_AUTHORIZE, "a", 1, NULL));
 	CHECK_EQUAL(0, ocpp_push_request(OCPP_MSG_AUTHORIZE, "b", 1, NULL));
 
-	int left = 10;
+	unsigned left = 10;
 	LONGS_EQUAL(0, ocpp_iterate_stored_requests(count_stored, &left));
-	LONGS_EQUAL(8, left);
+	UNSIGNED_LONGS_EQUAL(8, left);
 	left = 1; /* stopped after the first one, which is not an error */
 	LONGS_EQUAL(0, ocpp_iterate_stored_requests(count_stored, &left));
-	LONGS_EQUAL(0, left);
+	UNSIGNED_LONGS_EQUAL(0, left);
 
 	api->foreach = fail_foreach;
 	left = 10;
 	LONGS_EQUAL(-EIO, ocpp_iterate_stored_requests(count_stored, &left));
-	LONGS_EQUAL(9, left);
+	UNSIGNED_LONGS_EQUAL(9, left);
 
 	api->foreach = NULL;
 	LONGS_EQUAL(-ENOTSUP, ocpp_iterate_stored_requests(count_stored, &left));
