@@ -327,7 +327,19 @@ ocpp_message_t ocpp_get_type_from_idstr(const char *idstr);
  * @param[in] ctx A user-defined context pointer passed to the callback.
  */
 void ocpp_iterate_pending_requests(ocpp_iterate_cb_t cb, void *ctx);
-void ocpp_iterate_stored_requests(ocpp_iterate_cb_t cb, void *ctx);
+
+/**
+ * @brief Iterates over the requests stored in the backend.
+ *
+ * @param[in] cb The callback function to apply to each stored request. It
+ *            returns false to stop.
+ * @param[in] ctx A user-defined context pointer passed to the callback.
+ *
+ * @return 0 if every request was given or the callback stopped it. -ENOTSUP if
+ *         the backend cannot list them. Otherwise the error of the backend, in
+ *         which case there may be requests that were not given.
+ */
+int ocpp_iterate_stored_requests(ocpp_iterate_cb_t cb, void *ctx);
 
 ocpp_message_t ocpp_get_message_type(const struct ocpp_message *msg);
 ocpp_message_role_t ocpp_get_message_role(const struct ocpp_message *msg);

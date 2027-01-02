@@ -36,6 +36,7 @@ struct ocpp_backend {
 struct backend_foreach_ctx {
 	ocpp_iterate_cb_t user_cb;
 	void *user_ctx;
+	bool stopped; /* by the user */
 };
 
 /* NOTE: Messages sent to the backend must be flat, but the payload of messages
@@ -784,7 +785,8 @@ static bool
 on_backend_foreach(const struct ocpp_backend_message *msg, void *ctx)
 {
 	struct backend_foreach_ctx *p = (struct backend_foreach_ctx *)ctx;
-	return p->user_cb((const struct ocpp_message *)msg, p->user_ctx);
+	p->stopped = !p->user_cb((const struct ocpp_message *)msg, p->user_ctx);
+	return !p->stopped;
 }
 
 ocpp_registration_t ocpp_get_registration(void)
@@ -856,18 +858,22 @@ void ocpp_iterate_pending_requests(ocpp_iterate_cb_t cb, void *ctx)
 	ocpp_unlock();
 }
 
-void ocpp_iterate_stored_requests(ocpp_iterate_cb_t cb, void *ctx)
+int ocpp_iterate_stored_requests(ocpp_iterate_cb_t cb, void *ctx)
 {
 	if (!m.backend || !m.backend->api.foreach) {
-		return;
+		return -ENOTSUP;
 	}
 
 	struct backend_foreach_ctx args = {
+		.stopped = false,
 		.user_cb = cb,
 		.user_ctx = ctx,
 	};
 
-	m.backend->api.foreach(m.backend, on_backend_foreach, &args);
+	const int err = m.backend->api.foreach(m.backend,
+			on_backend_foreach, &args);
+
+	return args.stopped? 0 : err;
 }
 
 int ocpp_set_message_header(struct ocpp_message *msg,
