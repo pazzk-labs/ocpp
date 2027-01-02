@@ -189,6 +189,18 @@ int ocpp_push_request_defer(ocpp_message_t type, const void *data,
 		size_t datasize, uint32_t timer_sec, void *ctx);
 
 /**
+ * @brief Cancels deferred requests that have not been sent yet.
+ *
+ * OCPP_EVENT_MESSAGE_FREE is dispatched for each. Requests that were pushed
+ * without a delay and those already sent once stay.
+ *
+ * @param[in] type The type of the requests to cancel.
+ *
+ * @return The number of requests cancelled.
+ */
+size_t ocpp_cancel_deferred(ocpp_message_t type);
+
+/**
  * @brief Pushes an OCPP response.
  *
  * This function pushes a response to a previously received OCPP (Open Charge

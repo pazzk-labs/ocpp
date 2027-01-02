@@ -57,6 +57,7 @@ struct message {
 	time_t expiry; /**< In the time of ocpp_get_interval_time(). */
 	int error; /**< Why a CALLERROR is sent, if the library made it. */
 	bool stored; /**< Whether the message is stored in backend. */
+	bool deferred; /**< Pushed to be sent later. */
 	struct ocpp_message body; /* must be last */
 };
 
@@ -349,6 +350,7 @@ static int push_message(const char *id, ocpp_message_t type,
 
 	msg->expiry = timer;
 	msg->error = err;
+	msg->deferred = f == put_msg_timer;
 
 	(*f)(msg);
 
@@ -761,6 +763,10 @@ static int process_backend_messages(size_t nr_msg_stored, size_t nr_msg_pending)
 
 	struct ocpp_backend_message h = { 0, };
 	if (m.backend->api.peek(m.backend, &h, sizeof(h)) == 0) {
+		if (ocpp_should_hold((const struct ocpp_message *)&h)) {
+			return -EAGAIN;
+		}
+
 		struct message *msg = new_message(h.header.id,
 				h.header.type,
 				h.header.timestamp,
@@ -1090,6 +1096,50 @@ int ocpp_push_request_defer(ocpp_message_t type, const void *data,
 	ocpp_unlock();
 
 	return err;
+}
+
+static void move_deferred(struct list *from, struct list *to,
+		ocpp_message_t type)
+{
+	struct list *p, *n;
+
+	list_for_each_safe(p, n, from) {
+		struct message *msg = container_of(p, struct message, link);
+		if (msg->deferred && msg->body.data.header.type == type) {
+			list_del(p, from);
+			list_add_tail(p, to);
+		}
+	}
+}
+
+size_t ocpp_cancel_deferred(ocpp_message_t type)
+{
+	struct list cancelled;
+	struct list *p, *n;
+	size_t count = 0;
+
+	list_init(&cancelled);
+
+	ocpp_lock();
+	{
+		/* It gets ready on the timer before it is sent. Those sent
+		 * once are not in either. */
+		move_deferred(&m.tx.timer, &cancelled, type);
+		move_deferred(&m.tx.ready, &cancelled, type);
+
+		/* The lock is released to tell the application, which may push
+		 * another. */
+		list_for_each_safe(p, n, &cancelled) {
+			struct message *msg =
+				container_of(p, struct message, link);
+			list_del(p, &cancelled);
+			free_message(msg, true);
+			count++;
+		}
+	}
+	ocpp_unlock();
+
+	return count;
 }
 
 int ocpp_push_response(const struct ocpp_message *req,
