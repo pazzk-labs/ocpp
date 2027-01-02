@@ -81,6 +81,17 @@ void ocpp_generate_message_id(void *buf, size_t bufsize)
         *p = '\0';
 }
 
+static bool hold_authorize;
+static int nr_hold_asked;
+
+bool ocpp_should_hold(const struct ocpp_message *msg)
+{
+	nr_hold_asked++;
+	return hold_authorize &&
+		ocpp_get_message_role(msg) == OCPP_MSG_ROLE_CALL &&
+		ocpp_get_message_type(msg) == OCPP_MSG_AUTHORIZE;
+}
+
 static void on_ocpp_event(ocpp_event_t event_type,
                 const struct ocpp_message *msg, void *ctx) {
 	const char *msgid = ocpp_get_message_id(msg);
@@ -97,6 +108,8 @@ TEST_GROUP(Core) {
 	struct ocpp_backend *backend;
         void setup(void) {
                 srand((unsigned int)clock());
+		hold_authorize = false;
+		nr_hold_asked = 0;
 		mock().setData("expected_payload_size", (int)0);
                 mock().expectOneCall("time").andReturnValue(0);
 		backend = ocpp_memory_backend_create();
@@ -1036,4 +1049,83 @@ TEST(Core, ShouldReturn0_WhenCountingStoredWithNoMessages) {
 
 	size_t stored = ocpp_count_stored_requests();
 	LONGS_EQUAL(0, stored);
+}
+
+TEST(Core, ShouldHoldTheOldestStoredAndWhatIsBehind_UntilReleased) {
+	hold_authorize = true;
+	push_authorize("first", 1);
+	mock().expectOneCall("time").andReturnValue(1);
+	ocpp_push_request(OCPP_MSG_STATUS_NOTIFICATION, NULL, 0, NULL);
+
+	for (int i = 1; i <= 3; i++) {
+		step_with_recv_only(i);
+		LONGS_EQUAL(i, nr_hold_asked);
+		LONGS_EQUAL(0, ocpp_count_pending_requests());
+	}
+
+	hold_authorize = false;
+	expect_send_and_recv(OCPP_MSG_AUTHORIZE);
+	step(4);
+	LONGS_EQUAL(1, ocpp_count_pending_requests());
+}
+
+TEST(Core, ShouldSendWhatIsNotStored_WhileHolding) {
+	hold_authorize = true;
+	push_authorize("first", 1);
+	step_with_recv_only(1);
+	LONGS_EQUAL(1, nr_hold_asked);
+
+	mock().expectNCalls(2, "time").andReturnValue(1);
+	ocpp_push_request_defer(OCPP_MSG_HEARTBEAT, NULL, 0, 0, NULL);
+	expect_send_and_recv(OCPP_MSG_HEARTBEAT);
+	step(1);
+}
+
+TEST(Core, ShouldCancelDeferred_WhenNotSentYet) {
+	mock().expectNCalls(6, "time").andReturnValue(0);
+	ocpp_push_request_defer(OCPP_MSG_BOOTNOTIFICATION, NULL, 0, 5, NULL);
+	ocpp_push_request_defer(OCPP_MSG_HEARTBEAT, NULL, 0, 9, NULL);
+	ocpp_push_request_defer(OCPP_MSG_BOOTNOTIFICATION, NULL, 0, 9, NULL);
+	step_with_recv_only(5); // the first one is ready, but not sent yet
+	LONGS_EQUAL(3, ocpp_count_pending_requests());
+
+	expect_event(OCPP_EVENT_MESSAGE_FREE, OCPP_MSG_ROLE_CALL,
+			OCPP_MSG_BOOTNOTIFICATION, false);
+	expect_event(OCPP_EVENT_MESSAGE_FREE, OCPP_MSG_ROLE_CALL,
+			OCPP_MSG_BOOTNOTIFICATION, false);
+	LONGS_EQUAL(2, ocpp_cancel_deferred(OCPP_MSG_BOOTNOTIFICATION));
+	LONGS_EQUAL(1, ocpp_count_pending_requests());
+
+	step_with_recv_only(9);
+	expect_send_and_recv(OCPP_MSG_HEARTBEAT);
+	step(9);
+}
+
+TEST(Core, ShouldNotCancel_WhenNotDeferred) {
+	mock().expectNCalls(4, "time").andReturnValue(0);
+	ocpp_push_request_defer(OCPP_MSG_BOOTNOTIFICATION, NULL, 0, 1, NULL);
+	ocpp_push_request_defer(OCPP_MSG_BOOTNOTIFICATION, NULL, 0, 0, NULL);
+
+	expect_event(OCPP_EVENT_MESSAGE_FREE, OCPP_MSG_ROLE_CALL,
+			OCPP_MSG_BOOTNOTIFICATION, false);
+	LONGS_EQUAL(1, ocpp_cancel_deferred(OCPP_MSG_BOOTNOTIFICATION));
+	LONGS_EQUAL(0, ocpp_cancel_deferred(OCPP_MSG_BOOTNOTIFICATION));
+
+	expect_send_and_recv(OCPP_MSG_BOOTNOTIFICATION);
+	step(0);
+}
+
+TEST(Core, ShouldNotCancel_WhenDeferredWasSentOnce) {
+	for (int err : { 0, -1 }) {
+		mock().expectNCalls(2, "time").andReturnValue(0);
+		ocpp_push_request_defer(OCPP_MSG_HEARTBEAT, NULL, 0, 1, NULL);
+		step_with_recv_only(1);
+		expect_send_and_recv(OCPP_MSG_HEARTBEAT, err);
+		step(1);
+		LONGS_EQUAL(0, ocpp_cancel_deferred(OCPP_MSG_HEARTBEAT));
+		LONGS_EQUAL(1, ocpp_count_pending_requests());
+		ocpp_deinit();
+		mock().expectOneCall("time").andReturnValue(0);
+		ocpp_init(backend, on_ocpp_event, NULL);
+	}
 }

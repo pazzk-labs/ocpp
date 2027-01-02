@@ -9,7 +9,10 @@ See [the examples](examples) for more details.
 ## Registration
 
 `ocpp_get_registration()` tells what the last BootNotification answer said. The
-library does not hold back any message because of it.
+library does not hold back any message because of it by itself. Override
+`ocpp_should_hold()` to keep stored messages until the charge point is accepted.
+`ocpp_cancel_deferred()` removes a BootNotification that is still scheduled when
+it is not needed any more.
 
 ## Clock
 

@@ -77,6 +77,27 @@ void ocpp_generate_message_id(void *buf, size_t bufsize);
 time_t ocpp_get_interval_time(void);
 
 /**
+ * @brief Tells whether to keep a stored message from being sent for now.
+ *
+ * It is asked for the oldest message in the backend each time it is about to be
+ * sent, until it returns false. The messages behind it wait as well, so that
+ * the order is kept. What is not stored in the backend is not asked for:
+ * responses, deferred requests and those of ocpp_push_request_front().
+ *
+ * It is for an application that has to hold messages back, for example while
+ * the server has not accepted the charge point, see ocpp_get_registration().
+ * The default is to hold nothing.
+ *
+ * @note It is called without the lock. The payload can not be read.
+ *
+ * @param[in] msg The stored message. Its type, role, ID, user context and tag
+ *            can be read.
+ *
+ * @return true to hold it.
+ */
+bool ocpp_should_hold(const struct ocpp_message *msg);
+
+/**
  * @brief Acquires a lock for OCPP operations.
  *
  * @return An integer indicating the status of the operation. A return value
