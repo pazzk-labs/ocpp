@@ -11,6 +11,18 @@ See [the examples](examples) for more details.
 `ocpp_get_registration()` tells what the last BootNotification answer said. The
 library does not hold back any message because of it.
 
+## Clock
+
+Retries, timeouts and Heartbeat are measured with `time()` by default, so they
+are late or early when the clock is set. Override `ocpp_get_interval_time()`
+with the time since boot to keep them apart from it.
+
+## Error responses
+
+When `ocpp_recv()` fails for a request, the library answers with a CALLERROR.
+`ocpp_get_callerror_reason()` tells `ocpp_send()` the error, to choose the error
+code by.
+
 ## Messages of an earlier run
 
 A backend may keep messages over a reboot, but the `ctx` stored with them then

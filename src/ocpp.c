@@ -54,7 +54,8 @@ struct message {
 	uint32_t attempts; /**< The number of message sending attempts. */
 	uint32_t errors; /**< The number of CALLERRORs received. Unlike
 			attempts, not counted while there is no answer. */
-	time_t expiry;
+	time_t expiry; /**< In the time of ocpp_get_interval_time(). */
+	int error; /**< Why a CALLERROR is sent, if the library made it. */
 	bool stored; /**< Whether the message is stored in backend. */
 	struct ocpp_message body; /* must be last */
 };
@@ -328,9 +329,9 @@ static struct message *find_msg_by_idstr(struct list *list_head,
 
 static int push_message(const char *id, ocpp_message_t type,
 		const void *data, size_t datasize, time_t ts,
-		time_t timer, list_add_func_t f, bool err, void *ctx)
+		time_t timer, list_add_func_t f, int err, void *ctx)
 {
-	struct message *msg = new_message(id, type, ts, err, ctx);
+	struct message *msg = new_message(id, type, ts, err != 0, ctx);
 	uint8_t *payload = NULL;
 
 	if (!msg) {
@@ -347,6 +348,7 @@ static int push_message(const char *id, ocpp_message_t type,
 	}
 
 	msg->expiry = timer;
+	msg->error = err;
 
 	(*f)(msg);
 
@@ -554,7 +556,7 @@ static int process_periodic_messages(const time_t *now, size_t nr_msg_stored)
 {
 	if (should_send_heartbeat(now) && !nr_msg_stored) {
 		struct message *msg = new_message(NULL,
-				OCPP_MSG_HEARTBEAT, *now, false, NULL);
+				OCPP_MSG_HEARTBEAT, time(NULL), false, NULL);
 
 		if (!msg) {
 			return -ENOMEM;
@@ -617,9 +619,9 @@ static bool process_central_response_error(const struct ocpp_message *r,
 		update_message_expiry(req, now);
 		put_msg_wait(req);
 
-		OCPP_INFO("%s will be sent again at %lu (%" PRIu32 "/%" PRIu32 ")",
+		OCPP_INFO("%s will be sent again in %lu seconds (%" PRIu32 "/%" PRIu32 ")",
 				ocpp_stringify_type(req->body.data.header.type),
-				(unsigned long)req->expiry,
+				(unsigned long)(req->expiry - *now),
 				req->errors, max_attempts);
 		return false;
 	}
@@ -740,8 +742,8 @@ out:
 	if (err && err != -ENOENT && err != -ENOMSG &&
 			h->role == OCPP_MSG_ROLE_CALL) {
 		/* Send CallError if the message could not be processed. */
-		push_message(h->id, h->type, NULL, 0, *now, 0,
-				put_msg_ready, true, NULL);
+		push_message(h->id, h->type, NULL, 0, h->timestamp, 0,
+				put_msg_ready, err, NULL);
 	}
 
 	if (!is_payload_ptr_null(r)) {
@@ -1004,6 +1006,21 @@ uint8_t ocpp_get_message_tag(const struct ocpp_message *msg)
 	return msg? msg->data.header.tag : 0;
 }
 
+int ocpp_get_callerror_reason(const struct ocpp_message *msg)
+{
+	if (!msg || msg->data.header.role != OCPP_MSG_ROLE_CALLERROR) {
+		return 0;
+	}
+
+	union {
+		const struct ocpp_message *msg;
+		void *ptr;
+	} t = { .msg = msg };
+	const struct message *p = container_of(t.ptr, struct message, body);
+
+	return p->error < 0? p->error : 0;
+}
+
 struct ocpp_message *
 ocpp_get_message_by_id(const char id[OCPP_MESSAGE_ID_MAXLEN])
 {
@@ -1046,7 +1063,7 @@ int ocpp_push_request_front(ocpp_message_t type,
 	ocpp_lock();
 	{
 		err = push_message(NULL, type, data, datasize, time(NULL),
-				0, put_msg_ready_infront, false, ctx);
+				0, put_msg_ready_infront, 0, ctx);
 	}
 	ocpp_unlock();
 
@@ -1067,7 +1084,8 @@ int ocpp_push_request_defer(ocpp_message_t type, const void *data,
 	ocpp_lock();
 	{
 		err = push_message(NULL, type, data, datasize, t,
-				t + (time_t)timer_sec, f, 0, ctx);
+				ocpp_get_interval_time() + (time_t)timer_sec,
+				f, 0, ctx);
 	}
 	ocpp_unlock();
 
@@ -1093,7 +1111,7 @@ int ocpp_push_response(const struct ocpp_message *req,
 
 int ocpp_step(void)
 {
-	const time_t now = time(NULL);
+	const time_t now = ocpp_get_interval_time();
 	const size_t nr_msg_stored = count_backend_messages();
 	size_t nr_msg_pending;
 
@@ -1128,7 +1146,7 @@ int ocpp_init(struct ocpp_backend *backend,
 		return -EINVAL;
 	}
 
-	const time_t now = time(NULL);
+	const time_t now = ocpp_get_interval_time();
 
 	memset(&m, 0, sizeof(m));
 

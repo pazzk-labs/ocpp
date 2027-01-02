@@ -10,5 +10,10 @@
 
 void __attribute__((weak)) ocpp_generate_message_id(void *buf, size_t bufsize)
 {
-	snprintf(buf, bufsize, "%lu", time(NULL));
+	snprintf(buf, bufsize, "%lu", (unsigned long)time(NULL));
+}
+
+time_t __attribute__((weak)) ocpp_get_interval_time(void)
+{
+	return time(NULL);
 }

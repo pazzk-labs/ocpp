@@ -263,6 +263,7 @@ TEST(Core, step_ShouldSendHeartBeat_WhenNoMessageSentDuringHeartBeatInterval) {
 	step_with_recv_only(interval - 1);
 
 	expect_send_and_recv(OCPP_MSG_HEARTBEAT);
+	mock().expectOneCall("time").andReturnValue(interval); // timestamp of Heartbeat
 	step(interval);
 }
 
@@ -762,6 +763,7 @@ TEST(Core, ShouldSendHeartBeat_WhenTxSentButNoResponseReceived) {
 		.withParameter("type", OCPP_MSG_HEARTBEAT)
 		.ignoreOtherParameters().andReturnValue(0);
 	mock().expectOneCall("ocpp_recv").andReturnValue(-ENOMSG);
+	mock().expectOneCall("time").andReturnValue(1 + interval); // timestamp of Heartbeat
 	step(1 + interval);
 
 	// Heartbeat is now waiting for response
@@ -797,6 +799,7 @@ TEST(Core, ShouldSendHeartBeat_WhenElapsedTimeEqualsIntervalExactly) {
 		.withParameter("role", OCPP_MSG_ROLE_CALL)
 		.ignoreOtherParameters().andReturnValue(0);
 	mock().expectOneCall("ocpp_recv").andReturnValue(-ENOMSG);
+	mock().expectOneCall("time").andReturnValue(1 + interval); // timestamp of Heartbeat
 	step(1 + interval);
 
 	size_t pending = ocpp_count_pending_requests();
@@ -816,6 +819,7 @@ TEST(Core, ShouldSendHeartBeat_WhenElapsedTimeExceedsInterval) {
 		.withParameter("role", OCPP_MSG_ROLE_CALL)
 		.ignoreOtherParameters().andReturnValue(0);
 	mock().expectOneCall("ocpp_recv").andReturnValue(-ENOMSG);
+	mock().expectOneCall("time").andReturnValue(1 + interval + 10); // timestamp of Heartbeat
 	step(1 + interval + 10);
 
 	size_t pending = ocpp_count_pending_requests();

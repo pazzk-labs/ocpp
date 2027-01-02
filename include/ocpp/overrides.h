@@ -13,6 +13,7 @@ extern "C" {
 
 #include <stddef.h>
 #include <stdbool.h>
+#include <time.h>
 
 struct ocpp_message;
 
@@ -39,6 +40,10 @@ int ocpp_send(const struct ocpp_message *msg);
  * case of an ENOTSUP error, the last received message time is recorded. For
  * other errors, the time is not recorded.
  *
+ * An error response is also sent for other errors than -ENOMSG and -ENOENT if
+ * the header was set to that of a CALL. ocpp_get_callerror_reason() tells
+ * ocpp_send() then which error it was.
+ *
  * @param[out] msg A pointer to the ocpp_message structure where the received
  *             message will be stored.
  * @return An integer indicating the status of the operation. A return value
@@ -56,6 +61,20 @@ int ocpp_recv(struct ocpp_message *msg);
  * @param[in] bufsize The size of the buffer.
  */
 void ocpp_generate_message_id(void *buf, size_t bufsize);
+
+/**
+ * @brief Returns the time that intervals are measured with.
+ *
+ * Retries, timeouts, deferred requests and Heartbeat follow it. Timestamps of
+ * messages do not, they are of time().
+ *
+ * The default is time(), so that setting the clock back delays what is waiting
+ * and setting it forward hurries it. Override it with a clock that is never
+ * set, such as the time since boot, to avoid that.
+ *
+ * @return Seconds since any point of time. It must not go back or wrap around.
+ */
+time_t ocpp_get_interval_time(void);
 
 /**
  * @brief Acquires a lock for OCPP operations.
